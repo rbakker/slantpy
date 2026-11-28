@@ -47,7 +47,9 @@ Steps 1 and 2 call the external programs; everything else is Python.
   MNI305 template. They are **not** in this repository. `slantpy extract`
   copies them out of the SLANT docker image (see Install).
 * `reg_aladin` and `N4BiasFieldCorrection`: from the docker image, or from the
-  conda packages `niftyreg` and `ants`.
+  conda packages `niftyreg` and `ants`. The conda packages are current releases,
+  not the 2018 builds in the image, so registration and N4 results differ
+  slightly; binaries found under `--extra-dir` take precedence.
 
 ## Install
 
@@ -71,8 +73,6 @@ you choose to run the registration tools inside the image. `extract` creates
         full-multi-atlas/MNI/average305_t1_tal_lin*.nii.gz
         full-multi-atlas/atlas-processing/atlas_model.npz
         full-multi-atlas/niftyreg/, full-multi-atlas/ANTs-bin/        binaries from the image
-
-A conda environment file and a Snakemake rule are in [`workflow/`](workflow).
 
 ## Run
 
@@ -118,11 +118,11 @@ By default slantpy changes two things:
 `--postproc legacy --forward literal` reproduces the original chain command by
 command, for comparison.
 
-**Results from the two are not interchangeable.** On a test scan, direct
-post-processing with `--interp linear` and the docker output differed in 7 % of
-brain voxels (regional volumes by 1.9 % on average, total brain volume by
-0.2 %). The `gaussian` default should be closer to docker, but that has not
-been measured yet. Do not mix them within one study.
+slantpy versions before the v0.1.0 release used linear instead of gaussian
+interpolation. Linear keeps the result closer to the deep-learning model's
+output; gaussian removes the small isolated specks of regions that are common
+in that output (see [Stray label islands](#stray-label-islands)). Use
+`--interp linear` for the earlier behaviour.
 
 ## Stray label islands
 

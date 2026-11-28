@@ -141,7 +141,6 @@
     <li><a href="#options">Options</a></li>
     <li><a href="#differences">Differences from the original</a></li>
     <li><a href="#validation">Validation</a></li>
-    <li><a href="#workflow">Conda and Snakemake</a></li>
     <li><a href="#quirks">Known quirks</a></li>
     <li><a href="#credits">Credits and license</a></li>
   </ol>
@@ -199,7 +198,7 @@
     <ul>
       <li><strong>Python 3.9 or newer</strong> with numpy, scipy, nibabel and PyTorch. matplotlib for the QA page; h5py only for a v7.3 <code>atlas_model.mat</code>.</li>
       <li><strong>The SLANT model files:</strong> 27 network weight files, <code>atlas_model.mat</code> and the MNI305 template. They are not in the repository. <code>slantpy extract</code> copies them out of the SLANT docker image (see <a href="#install">Install</a>).</li>
-      <li><strong><code>reg_aladin</code> and <code>N4BiasFieldCorrection</code>:</strong> from the docker image, or from the conda packages <code>niftyreg</code> and <code>ants</code>.</li>
+      <li><strong><code>reg_aladin</code> and <code>N4BiasFieldCorrection</code>:</strong> from the docker image, or from the conda packages <code>niftyreg</code> and <code>ants</code>. The conda packages are current releases, not the 2018 builds in the image, so registration and N4 results differ slightly; binaries found under <code>--extra-dir</code> take precedence.</li>
     </ul>
   </section>
 
@@ -258,7 +257,7 @@ slantpy extract masidocker/public:deep_brain_seg_v1_1_0_CPU /data/resources/SLAN
     <p>Same layers and weights. The last three layers contain no normalisation, so they are evaluated in slabs, and the concatenated skip tensors are never built. Peak memory for one tile on CPU drops from 4.2 GB to 1.7 GB with the same run time.</p>
     <h3>Back to native space</h3>
     <p>The original registers the MNI-space image back to the T1 a second time, runs an ANTs registration between two label images to convert that transform, and then resamples. slantpy inverts the affine it already has and resamples once, label by label, smoothing each label with a 1 mm Gaussian as ANTs <code>MultiLabel</code> does in the original.</p>
-    <div class="note"><strong>Results are not interchangeable.</strong> On the test scan, direct post-processing with <code>--interp linear</code> and the docker output differed in 7 % of brain voxels; regional volumes by 1.9 % on average and total brain volume by 0.2 %. The <code>gaussian</code> default should be closer to docker, but that has not been measured yet. Do not mix the two within one study.</div>
+    <p>slantpy versions before the v0.1.0 release used linear instead of gaussian interpolation. Linear keeps the result closer to the deep-learning model's output; gaussian removes the small isolated specks of regions that are common in that output (see Stray label islands below). Use <code>--interp linear</code> for the earlier behaviour.</p>
     <h3>Stray label islands</h3>
     <p>The networks sometimes predict a region in the wrong place, most often in the corners of the volume where only one or a few of the 27 tiles vote. The result is small islands of a label far from the region itself. They are in the original pipeline's network output too; its final ANTs <code>MultiLabel</code> step smooths most of them away, and slantpy's default <code>--interp gaussian</code> does the same.</p>
     <p><code>--despeckle 5</code> goes further than the original: before going back to native space it removes islands more than 5 mm from their region's largest piece and smaller than 10 % of it, and gives their voxels the label around them. Ventricles and white matter are left alone, and every removal is listed in <code>despeckle_report.json</code>. Use it when the regions feed into something sensitive to stray voxels, such as tractography seeds or exclusion masks.</p>
@@ -318,19 +317,6 @@ slantpy extract masidocker/public:deep_brain_seg_v1_1_0_CPU /data/resources/SLAN
 python scripts/check_native_mapping.py /scratch/cmp/improved/t1/t1 seg_a.nii.gz seg_b.nii.gz</code></pre></div>
   </section>
 
-  <section id="workflow">
-    <h2>Conda and Snakemake</h2>
-    <p><code>workflow/envs/slantpy.yaml</code> is an environment file for the <code>conda:</code> directive and <code>workflow/slant.smk</code> an example rule.</p>
-    <div class="codeblock"><pre><code>rule slant:
-    input:  t1="{sample}/t1.nii.gz"
-    output: seg="{sample}/slant/FinalResult/t1_seg.nii.gz"
-    params: out="{sample}/slant", extra=config["resources"] + "/SLANT"
-    threads: 4
-    conda:  "envs/slantpy.yaml"
-    shell:  "slantpy run {input.t1} {params.out} --extra-dir {params.extra} "
-            "--threads {threads} --no-pdf"</code></pre></div>
-    <p>The conda packages <code>niftyreg</code> and <code>ants</code> are current releases, not the 2018 builds in the docker image, so registration and N4 results differ slightly from the image. Binaries found under the resources folder take precedence over those in the environment.</p>
-  </section>
 
   <section id="quirks">
     <h2>Known quirks kept from the original</h2>
