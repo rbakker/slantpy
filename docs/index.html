@@ -238,7 +238,8 @@ slantpy extract masidocker/public:deep_brain_seg_v1_1_0_CPU /data/resources/SLAN
       <thead><tr><th>Option</th><th>Meaning</th></tr></thead>
       <tbody>
         <tr><td><code>--device cpu</code> / <code>cuda:1</code></td><td>Default: the GPU with the most free memory if it has enough, otherwise the CPU. A GPU that runs out of memory part-way hands over to the CPU.</td></tr>
-        <tr><td><code>--threads N</code></td><td>CPU threads for PyTorch.</td></tr>
+        <tr><td><code>--threads N</code></td><td>CPU threads for the network, and for <code>reg_aladin</code> and N4. Default: PyTorch's own choice, usually all physical cores.</td></tr>
+        <tr><td><code>--tool-threads N</code></td><td>Threads for <code>reg_aladin</code> and N4 only, if they should differ from <code>--threads</code>.</td></tr>
         <tr><td><code>--interp</code></td><td>Label interpolation to native space. The default, <code>gaussian</code>, smooths each label first, as the original's last step does, and removes specks of a few voxels. <code>linear</code> keeps every voxel the networks produced; <code>nearest</code> is blockiest.</td></tr>
         <tr><td><code>--despeckle 5</code></td><td>Also remove label islands more than 5 mm from their region. Off by default; see <a href="#differences">Stray label islands</a>.</td></tr>
         <tr><td><code>--skip-n4</code></td><td>Skip the N4 bias-field correction, for images already corrected upstream. ANTs is then not needed. The networks were trained on N4-corrected images, so use it only when the input really is bias-corrected.</td></tr>

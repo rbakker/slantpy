@@ -136,6 +136,17 @@ def run_subject(t1, out_dir, extra_dir, tools, postproc="direct", interp="gaussi
     return final_seg
 
 
+def resolve_tool_threads(tool_threads, threads):
+    """Threads for the external tools. They run before and after the network, never
+    at the same time, so by default they get the same number of threads."""
+    if tool_threads:
+        return int(tool_threads)
+    if threads:
+        return int(threads)
+    import torch
+    return torch.get_num_threads()
+
+
 def extract_resources(image, dest, binaries=True, docker_cmd="docker"):
     """Copy model weights, atlas model, MNI template (and the binaries) out of the SLANT image."""
     fma = "full-multi-atlas"
@@ -191,9 +202,11 @@ def main(argv=None):
     r.add_argument("--min-gpu-free-gb", type=float, default=None,
                    help="free GPU memory required for the automatic choice (default 4 lean / 8 literal)")
     r.add_argument("--half", action="store_true", help="mixed precision on GPU (not bit-identical)")
-    r.add_argument("--threads", type=int, default=None, help="CPU threads for PyTorch")
-    r.add_argument("--tool-threads", type=int, default=1,
-                   help="threads for N4/ANTs/NiftyReg (the original image uses 1 for reproducibility)")
+    r.add_argument("--threads", type=int, default=None,
+                   help="CPU threads for PyTorch and, unless --tool-threads is given, for the external "
+                        "tools (default: PyTorch's own choice, usually all physical cores)")
+    r.add_argument("--tool-threads", type=int, default=None,
+                   help="threads for reg_aladin and N4 (default: the same as --threads)")
     r.add_argument("--atlas-model", default=None, help="atlas_model.mat or its .npz extract")
     r.add_argument("--skip-n4", action="store_true",
                    help="skip the N4 bias-field correction (input was already bias-corrected); "
@@ -227,7 +240,7 @@ def main(argv=None):
         inputs = [a.input]
     if not inputs:
         ap.error("no *.nii.gz found in %s" % a.input)
-    tools = Tools(a.extra_dir, a.tools_docker_image, threads=a.tool_threads)
+    tools = Tools(a.extra_dir, a.tools_docker_image, threads=resolve_tool_threads(a.tool_threads, a.threads))
     for t1 in inputs:
         print("=== %s" % t1)
         run_subject(t1, out, os.path.abspath(a.extra_dir), tools, postproc=a.postproc,

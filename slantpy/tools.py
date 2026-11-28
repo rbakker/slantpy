@@ -49,7 +49,8 @@ class Tools:
         return self._find(self.ants_bin, name)
 
     def _env(self):
-        # The released image pins ITK to one thread so N4 is reproducible.
+        # ITK (N4) and OpenMP builds of NiftyReg (reg_aladin) follow these. The
+        # thread count changes N4's output only in the last digits.
         return {
             "ITK_GLOBAL_DEFAULT_NUMBER_OF_THREADS": str(self.threads),
             "OMP_NUM_THREADS": str(self.threads),

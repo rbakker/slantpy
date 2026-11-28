@@ -1,5 +1,6 @@
 import os
 import numpy as np
+import pytest
 import nibabel as nib
 from scipy import ndimage
 
@@ -206,3 +207,11 @@ def test_skip_n4(tmp_path):
     assert preprocess.preprocess(t1, str(sub), tools, atlas, n4=False, log=quiet) == out   # resume
     with pytest.raises(RuntimeError, match="N4 bias correction off"):
         preprocess.preprocess(t1, str(sub), tools, atlas, n4=True, log=quiet)
+
+
+def test_tool_threads_follow_threads():
+    from slantpy.pipeline import resolve_tool_threads
+    assert resolve_tool_threads(None, 8) == 8          # same as the network by default
+    assert resolve_tool_threads(2, 8) == 2             # explicit value wins
+    torch = pytest.importorskip("torch")
+    assert resolve_tool_threads(None, None) == torch.get_num_threads()

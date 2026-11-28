@@ -90,7 +90,8 @@ Useful options:
 | option | meaning |
 |---|---|
 | `--device cpu` / `cuda:1` | Default: the GPU with the most free memory if it has enough, otherwise the CPU. |
-| `--threads N` | CPU threads for PyTorch. |
+| `--threads N` | CPU threads for the network, and for `reg_aladin` and N4. Default: PyTorch's own choice, usually all physical cores. |
+| `--tool-threads N` | Threads for `reg_aladin` and N4 only, if they should differ from `--threads`. |
 | `--interp gaussian` / `linear` / `nearest` | Label interpolation to native space. The default, `gaussian`, smooths each label first, as the original's last step does, and removes specks of a few voxels. |
 | `--despeckle 5` | Also remove label islands more than 5 mm from their region; off by default, see [Stray label islands](#stray-label-islands). |
 | `--skip-n4` | Skip the N4 bias-field correction, for images already corrected upstream. ANTs is then not needed. |
