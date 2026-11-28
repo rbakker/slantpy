@@ -8,6 +8,7 @@ Outputs keep the names of the original pipeline:
 """
 import argparse
 import glob
+import json
 import os
 import shutil
 import subprocess
@@ -41,10 +42,10 @@ def find_atlas_model(extra_dir):
     raise FileNotFoundError("atlas model not found: %s.mat" % base)
 
 
-def run_subject(t1, out_dir, extra_dir, tools, postproc="direct", interp="linear",
+def run_subject(t1, out_dir, extra_dir, tools, postproc="direct", interp="gaussian",
                 forward="lean", device=None, half=False, threads=None, pdf=True,
                 atlas_model=None, keep_tiles=False, pieces=None, min_gpu_free_gb=None,
-                n4=True, log=print):
+                n4=True, despeckle_mm=0.0, log=print):
     t1 = os.path.abspath(t1)
     name = subject_name(t1)
     sub_dir = os.path.join(out_dir, name)
@@ -90,13 +91,36 @@ def run_subject(t1, out_dir, extra_dir, tools, postproc="direct", interp="linear
     timing["segmentation"] = time.time() - t0
 
     t0 = time.time()
+    settings = {"postproc": postproc, "interp": interp if postproc == "direct" else None,
+                "despeckle_mm": float(despeckle_mm)}
+    settings_file = os.path.join(sub_dir, "final_settings.json")
+    if os.path.exists(final_seg):
+        previous = json.load(open(settings_file)) if os.path.exists(settings_file) else None
+        if previous is not None and previous != settings:
+            raise RuntimeError("%s was made with %s, this run asks for %s. Use a new output folder "
+                               "or --clean." % (final_seg, previous, settings))
+    seg_in = seg_mni
+    if despeckle_mm > 0:
+        seg_in = os.path.join(sub_dir, "target_processed_seg_despeckled.nii.gz")
+        if not os.path.exists(seg_in):
+            from .despeckle import despeckle
+            img = nib.load(seg_mni)
+            clean, removed = despeckle(np.asanyarray(img.dataobj), img.header.get_zooms()[:3],
+                                       far_mm=despeckle_mm)
+            with open(os.path.join(sub_dir, "despeckle_report.json"), "w") as fh:
+                json.dump(removed, fh, indent=1)
+            log("despeckle: removed %d components (%d voxels) farther than %g mm from their region"
+                % (len(removed), sum(r["voxels"] for r in removed), despeckle_mm))
+            nib.save(nib.Nifti1Image(clean.astype(np.uint8), img.affine, img.header), seg_in)
     if not os.path.exists(final_seg):
         if postproc == "legacy":
-            postprocess.legacy_to_native(seg_mni, processed, t1, final_seg,
+            postprocess.legacy_to_native(seg_in, processed, t1, final_seg,
                                          os.path.join(sub_dir, "inv_reg"), tools, mount_dir=sub_dir)
         else:
             aff = os.path.join(sub_dir, "MNI-registration", "target_MNI_aff.mtx")
-            postprocess.direct_to_native(seg_mni, aff, t1, final_seg, mode=interp)
+            postprocess.direct_to_native(seg_in, aff, t1, final_seg, mode=interp)
+        with open(settings_file, "w") as fh:
+            json.dump(settings, fh)
     write_volume_txt(final_seg, os.path.join(txt_dir, "%s_label_volumes.txt" % name))
     timing["postprocessing"] = time.time() - t0
 
@@ -153,8 +177,11 @@ def main(argv=None):
     r.add_argument("--postproc", choices=("direct", "legacy"), default="direct",
                    help="direct (default): invert the forward affine and resample once; "
                         "legacy: the original reg_aladin + ANTs chain")
-    r.add_argument("--interp", choices=("linear", "nearest", "gaussian"), default="linear",
-                   help="label interpolation for --postproc direct")
+    r.add_argument("--interp", choices=("gaussian", "linear", "nearest"), default="gaussian",
+                   help="label interpolation for --postproc direct. gaussian (default): each label is "
+                        "smoothed with a 1 mm Gaussian first, like ANTs MultiLabel in the original; "
+                        "removes specks of a few voxels. linear: no smoothing, keeps every voxel the "
+                        "networks produced. nearest: blockiest")
     r.add_argument("--forward", choices=("lean", "literal"), default="lean",
                    help="lean (default): the network evaluated with less memory; literal: layer by layer "
                         "as in the original")
@@ -171,6 +198,9 @@ def main(argv=None):
     r.add_argument("--skip-n4", action="store_true",
                    help="skip the N4 bias-field correction (input was already bias-corrected); "
                         "ANTs is then not needed")
+    r.add_argument("--despeckle", type=float, default=0.0, metavar="MM",
+                   help="before going back to native space, remove label islands farther than MM "
+                        "from their region's main body (and smaller than 10%% of it); 0 = off")
     r.add_argument("--no-pdf", action="store_true")
     r.add_argument("--keep-tiles", action="store_true", help="save each tile's raw network labels")
     r.add_argument("--clean", action="store_true", help="empty the output directory first")
@@ -204,7 +234,8 @@ def main(argv=None):
                     interp=a.interp, forward=a.forward, device=a.device, half=a.half,
                     threads=a.threads, pdf=not a.no_pdf, atlas_model=a.atlas_model,
                     keep_tiles=a.keep_tiles, pieces=a.pieces,
-                    min_gpu_free_gb=a.min_gpu_free_gb, n4=not a.skip_n4)
+                    min_gpu_free_gb=a.min_gpu_free_gb, n4=not a.skip_n4,
+                    despeckle_mm=a.despeckle)
     return 0
 
 

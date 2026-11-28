@@ -106,12 +106,14 @@ regardless of the number of labels.
 
 Interpolation (`--interp`):
 
-* `linear` (default): each label's mask is interpolated trilinearly, the largest
-  wins. No smoothing beyond what resampling requires.
-* `nearest`: fastest, blockier borders.
-* `gaussian`: masks smoothed with a 1-voxel Gaussian first. This approximates
-  ANTs `MultiLabel`; it is not the identical kernel. It rounds off thin
-  structures, which is also true of the current output.
+* `gaussian` **[default]**: each label's mask is smoothed with a 1-voxel (1 mm)
+  Gaussian, then interpolated trilinearly; the largest wins. This approximates
+  ANTs `MultiLabel`, the original's last step; it is not the identical kernel.
+  In effect it is a local majority vote over a neighbourhood about 5 voxels
+  across: islands of a few voxels disappear, thin structures can thin or break.
+* `linear`: no smoothing. Carries every voxel the networks produced into native
+  space, stray islands included (see 2.4).
+* `nearest`: fastest, blockiest borders.
 
 `--postproc legacy` runs the original four commands instead.
 
@@ -123,7 +125,8 @@ One T1, docker image against slantpy with the same binaries
 * Up to the fused labels in MNI space the port and the docker image agree in
   all but 2 of 5.9 million voxels.
 * Pushing each native-space result back to the MNI grid with the exact forward
-  affine and comparing with the network's labels there:
+  affine and comparing with the network's labels there (direct measured with
+  `--interp linear`):
 
   | native-space result | in-brain agreement | mean Dice | worst region |
   |---|---|---|---|
@@ -136,7 +139,12 @@ One T1, docker image against slantpy with the same binaries
 * The docker image and slantpy's legacy mode, fed inputs that differ in 2 label
   voxels, disagree in 2.8 % of brain voxels in native space: the legacy chain
   is sensitive to details that should not matter.
-* Direct and docker results differ in 6.9 % of brain voxels; regional volumes
+* **Correction.** The round trip measures how faithfully the network output is
+  carried over, errors included. It was first read as evidence that the direct
+  method is more accurate. It is not: the network output contains stray label
+  islands (2.4), which the legacy chain's smoothing removes and this test counts
+  as lost.
+* Direct (`linear`) and docker results differ in 6.9 % of brain voxels; regional volumes
   differ by 1.9 % on average (up to 11 %), total brain volume by 0.2 %. Do not
   mix results of the two within one study.
 
@@ -149,13 +157,56 @@ One T1, docker image against slantpy with the same binaries
   depends on the thread count. The direct result did not change.
 
 This is one scan, and the round-trip test shares its affine with the direct
-method, so treat it as supporting evidence rather than a validation study.
+method, so treat it as supporting evidence rather than a validation study. The
+timings and agreement figures above were measured with `--interp linear`, before
+`gaussian` became the default; `gaussian` adds about a second and has not yet
+been compared with docker voxel by voxel.
 
 If you prefer to keep ANTs for the final resampling, the NiftyReg matrix can be
 converted to an ITK transform analytically (change of sign for the x and y
 axes, RAS to LPS); no registration is needed for that either.
 
-### 2.4 Further options (not implemented)
+### 2.4 Stray label islands and `--despeckle`
+
+A downstream speckle analysis (26-connected components per region; a "far
+speck" is a piece more than 5 mm from the region's largest piece) found that
+slantpy with `--interp linear` fragmented almost every cortical region, with
+islands up to 150 mm from their region, where the docker output mostly had one
+piece. `scripts/speckle_check.py` rebuilt every variant from the same three
+subjects (all regions except ventricles and white matter):
+
+| result | median pieces | regions with a far speck | far voxels per subject | furthest speck |
+|---|---|---|---|---|
+| network output, MNI space | 4 | 59 % | 1344 | 181 mm |
+| MNI, after `--despeckle 5` | 2 | 0 % | 0 | – |
+| `linear` | 2 | 47 % | 991 | 149 mm |
+| `nearest` | 3 | 57 % | 1263 | 149 mm |
+| `gaussian` | 1 | 10 % | 599 | 74 mm |
+| `--despeckle 5`, `linear` | 1 | 6 % | 160 | 17 mm |
+| `--despeckle 5`, `gaussian` | 1 | 4 % | 418 | 19 mm |
+| docker image | 1 | 11 % | 1344 | 82 mm |
+
+Conclusions:
+
+* The islands are already in the fused network output. Each tile's network
+  sometimes predicts a region in the wrong place; in the corners of the volume
+  only one or a few tiles vote, so one wrong tile wins.
+* The original hides most of them by accident of its last step (ANTs
+  `MultiLabel` smoothing). `gaussian` does the same and matches docker closely,
+  hence the new default.
+* Larger islands survive smoothing, in docker too: the original's own output
+  has far specks up to 82 mm here, and up to 127 mm over 124 subjects in the
+  downstream analysis.
+* `--despeckle MM` (MNI space, before resampling) removes, per region, every
+  26-connected piece farther than MM from the largest piece and smaller than
+  10 % of it, and gives its voxels the label of the nearest kept voxel.
+  Ventricles (4, 11, 49-52) and cerebral white matter (44, 45) are exempt. It is
+  an improvement over the original, not part of it, so it is off by default.
+* What remains after despeckling lies within about 19 mm and is most likely the
+  region's own body split where it is thin; with `gaussian` there is a little
+  more of it because smoothing thins narrow parts further.
+
+### 2.5 Further options (not implemented)
 
 * **Resample votes, not labels.** After fusion each voxel has up to 27 votes.
   Interpolating the per-label vote fractions to native space and taking the

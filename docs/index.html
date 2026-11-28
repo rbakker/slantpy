@@ -240,7 +240,8 @@ slantpy extract masidocker/public:deep_brain_seg_v1_1_0_CPU /data/resources/SLAN
       <tbody>
         <tr><td><code>--device cpu</code> / <code>cuda:1</code></td><td>Default: the GPU with the most free memory if it has enough, otherwise the CPU. A GPU that runs out of memory part-way hands over to the CPU.</td></tr>
         <tr><td><code>--threads N</code></td><td>CPU threads for PyTorch.</td></tr>
-        <tr><td><code>--interp</code></td><td>Label interpolation to native space: <code>linear</code> (default), <code>nearest</code> or <code>gaussian</code>.</td></tr>
+        <tr><td><code>--interp</code></td><td>Label interpolation to native space. The default, <code>gaussian</code>, smooths each label first, as the original's last step does, and removes specks of a few voxels. <code>linear</code> keeps every voxel the networks produced; <code>nearest</code> is blockiest.</td></tr>
+        <tr><td><code>--despeckle 5</code></td><td>Also remove label islands more than 5 mm from their region. Off by default; see <a href="#differences">Stray label islands</a>.</td></tr>
         <tr><td><code>--skip-n4</code></td><td>Skip the N4 bias-field correction, for images already corrected upstream. ANTs is then not needed. The networks were trained on N4-corrected images, so use it only when the input really is bias-corrected.</td></tr>
         <tr><td><code>--postproc legacy</code><br><code>--forward literal</code></td><td>Behave like the original pipeline.</td></tr>
         <tr><td><code>--tools-docker-image</code></td><td>Run <code>reg_aladin</code> and N4 inside the docker image instead of on the host.</td></tr>
@@ -256,8 +257,23 @@ slantpy extract masidocker/public:deep_brain_seg_v1_1_0_CPU /data/resources/SLAN
     <h3>Network evaluation</h3>
     <p>Same layers and weights. The last three layers contain no normalisation, so they are evaluated in slabs, and the concatenated skip tensors are never built. Peak memory for one tile on CPU drops from 4.2 GB to 1.7 GB with the same run time.</p>
     <h3>Back to native space</h3>
-    <p>The original registers the MNI-space image back to the T1 a second time, runs an ANTs registration between two label images to convert that transform, and then resamples. slantpy inverts the affine it already has and resamples once, label by label.</p>
-    <div class="note"><strong>Results are not interchangeable.</strong> On the test scan the default output and the docker output differed in 7 % of brain voxels. Regional volumes differed by 1.9 % on average and total brain volume by 0.2 %. Do not mix the two within one study.</div>
+    <p>The original registers the MNI-space image back to the T1 a second time, runs an ANTs registration between two label images to convert that transform, and then resamples. slantpy inverts the affine it already has and resamples once, label by label, smoothing each label with a 1 mm Gaussian as ANTs <code>MultiLabel</code> does in the original.</p>
+    <div class="note"><strong>Results are not interchangeable.</strong> On the test scan, direct post-processing with <code>--interp linear</code> and the docker output differed in 7 % of brain voxels; regional volumes by 1.9 % on average and total brain volume by 0.2 %. The <code>gaussian</code> default should be closer to docker, but that has not been measured yet. Do not mix the two within one study.</div>
+    <h3>Stray label islands</h3>
+    <p>The networks sometimes predict a region in the wrong place, most often in the corners of the volume where only one or a few of the 27 tiles vote. The result is small islands of a label far from the region itself. They are in the original pipeline's network output too; its final ANTs <code>MultiLabel</code> step smooths most of them away, and slantpy's default <code>--interp gaussian</code> does the same.</p>
+    <p><code>--despeckle 5</code> goes further than the original: before going back to native space it removes islands more than 5 mm from their region's largest piece and smaller than 10 % of it, and gives their voxels the label around them. Ventricles and white matter are left alone, and every removal is listed in <code>despeckle_report.json</code>. Use it when the regions feed into something sensitive to stray voxels, such as tractography seeds or exclusion masks.</p>
+    <div class="tablewrap"><table>
+      <thead><tr><th>Three subjects</th><th>Regions with a far speck</th><th>Furthest speck</th></tr></thead>
+      <tbody>
+        <tr><td>Network output, MNI space</td><td class="num">59 %</td><td class="num">181 mm</td></tr>
+        <tr><td>Docker image</td><td class="num">11 %</td><td class="num">82 mm</td></tr>
+        <tr><td>slantpy, <code>--interp linear</code></td><td class="num">47 %</td><td class="num">149 mm</td></tr>
+        <tr><td>slantpy default (<code>gaussian</code>)</td><td class="num">10 %</td><td class="num">74 mm</td></tr>
+        <tr><td>slantpy <code>--despeckle 5</code></td><td class="num"><strong>4 %</strong></td><td class="num"><strong>19 mm</strong></td></tr>
+      </tbody>
+    </table></div>
+    <p class="fine" style="margin-bottom:1rem">All regions except ventricles and white matter; a far speck is a piece more than 5 mm from the region's largest piece (<code>scripts/speckle_check.py</code>). The pieces left after despeckling lie within 19 mm and are most likely the region itself, split where it is thin.</p>
+
   </section>
 
   <section id="validation">
@@ -271,7 +287,7 @@ slantpy extract masidocker/public:deep_brain_seg_v1_1_0_CPU /data/resources/SLAN
         <tr><td>27 tiles</td><td>5 voxels in 10 million differ</td></tr>
         <tr><td>Fused labels, MNI space</td><td>2 voxels of 5.9 million differ</td></tr>
         <tr><td>Native space, legacy post-processing</td><td>97.2 % of brain voxels, mean Dice 0.973</td></tr>
-        <tr><td>Native space, default</td><td>93.1 % of brain voxels, mean Dice 0.936</td></tr>
+        <tr><td>Native space, direct, linear interpolation</td><td>93.1 % of brain voxels, mean Dice 0.936</td></tr>
       </tbody>
     </table></div>
     <h3>Run time and memory</h3>
@@ -287,16 +303,16 @@ slantpy extract masidocker/public:deep_brain_seg_v1_1_0_CPU /data/resources/SLAN
         <tr><td>Volume table</td><td class="num">138 s</td><td class="num">included above</td><td class="num">included above</td></tr>
       </tbody>
     </table></div>
-    <p>With a GPU the default configuration took 2.7 min in total. Memory is the peak of the main process; the short-lived registration and N4 processes are not included.</p>
-    <h3>Which native-space result is closer to what the networks predicted?</h3>
+    <p>With a GPU the default configuration took 2.7 min in total. Memory is the peak of the main process; the short-lived registration and N4 processes are not included. These runs used <code>--interp linear</code>; <code>gaussian</code> adds about a second.</p>
+    <h3>How faithfully is the network output carried over?</h3>
     <p>Each result was pushed back to MNI space with the exact forward affine and compared with the fused labels there.</p>
-    <div class="bars" role="img" aria-label="Brain voxels that disagree after the round trip: docker image 9.7 percent, slantpy legacy 10.3 percent, slantpy default 5.0 percent">
+    <div class="bars" role="img" aria-label="Brain voxels that disagree after the round trip: docker image 9.7 percent, slantpy legacy 10.3 percent, slantpy linear 5.0 percent">
       <div class="row"><span class="label">docker image</span><span class="track"><span class="fill" style="width:80.8%"></span></span><span class="val">9.7 %</span></div>
       <div class="row"><span class="label">slantpy, legacy</span><span class="track"><span class="fill" style="width:85.8%"></span></span><span class="val">10.3 %</span></div>
-      <div class="row best"><span class="label">slantpy, default</span><span class="track"><span class="fill" style="width:41.7%"></span></span><span class="val">5.0 %</span></div>
-      <div class="axis">Brain voxels that disagree after the round trip (lower is better). Full bar = 12 %.</div>
+      <div class="row"><span class="label">slantpy, linear</span><span class="track"><span class="fill" style="width:41.7%"></span></span><span class="val">5.0 %</span></div>
+      <div class="axis">Brain voxels that differ from the network output after the round trip. Full bar = 12 %.</div>
     </div>
-    <p>The worst region improves from a Dice of 0.82 to 0.91. The direct mapping reproduces <code>reg_aladin</code>'s own resampled image with a correlation of 0.999, where a one-voxel error would give about 0.97.</p>
+    <p>Faithful is not the same as better: the network output contains stray label islands (see <a href="#differences">Differences</a>), which smoothing removes and this test counts as lost. An earlier version of this page read the lower bar as higher accuracy; that was wrong. The test does confirm the geometry: the direct mapping reproduces <code>reg_aladin</code>'s own resampled image with a correlation of 0.999, where a one-voxel error would give about 0.97.</p>
     <p>This is a single scan, and the round-trip test shares its affine with the default method, so read it as supporting evidence. To repeat it on your own data:</p>
     <div class="codeblock"><pre><code>python scripts/compare_with_docker.py t1.nii.gz --workdir /scratch/cmp
 python scripts/check_native_mapping.py /scratch/cmp/improved/t1/t1 seg_a.nii.gz seg_b.nii.gz</code></pre></div>

@@ -88,7 +88,7 @@ def _bbox(mask):
     return out
 
 
-def resample_labels(seg, vox2vox, out_shape, mode="linear", sigma=1.0, truncate=4.0):
+def resample_labels(seg, vox2vox, out_shape, mode="gaussian", sigma=1.0, truncate=4.0):
     """Resample a label volume. ``vox2vox`` maps output voxels to ``seg`` voxels.
 
     mode='nearest' : nearest neighbour.
@@ -147,7 +147,7 @@ def resample_labels(seg, vox2vox, out_shape, mode="linear", sigma=1.0, truncate=
     return out
 
 
-def direct_to_native(seg_mni, aff_file, t1_orig, out_file, mode="linear"):
+def direct_to_native(seg_mni, aff_file, t1_orig, out_file, mode="gaussian"):
     """Resample the MNI-space labels onto the original T1 grid using the inverse
     of the forward affine (``target_MNI_aff.mtx``). No registration, no ANTs."""
     seg_img = nib.load(seg_mni)

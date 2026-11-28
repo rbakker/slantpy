@@ -41,7 +41,7 @@ from slantpy.pipeline import subject_name  # noqa: E402
 
 VARIANTS = {
     "mimic": ["--postproc", "legacy", "--forward", "literal"],
-    "improved": ["--postproc", "direct", "--interp", "linear", "--forward", "lean"],
+    "improved": ["--postproc", "direct", "--interp", "gaussian", "--forward", "lean"],
 }
 REF_FUSED = ("working_dir/all_piece/5000_fusion27_mv/test_out/seg_output/epoch_0027/"
              "seg_orig_final/target_processed_seg.nii.gz")

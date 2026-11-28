@@ -112,10 +112,12 @@ def test_end_to_end_with_fake_tools(tmp_path):
     extra, t1, nat, nat_aff = make_fixture(tmp_path)
     if True:
         outs = {}
+        # the stub legacy chain resamples without smoothing, so compare against linear:
+        # this checks the transform, not the interpolation
         for mode, fwd in (("legacy", "literal"), ("direct", "lean")):
             out = str(tmp_path / ("out_" + mode))
             assert main(["run", t1, out, "--extra-dir", str(extra), "--postproc", mode, "--forward", fwd,
-                         "--device", "cpu", "--keep-tiles", "--pieces", "2_2_2"]) == 0
+                         "--interp", "linear", "--device", "cpu", "--keep-tiles", "--pieces", "2_2_2"]) == 0
             seg = nib.load(os.path.join(out, "FinalResult", "t1a_seg.nii.gz"))
             assert seg.shape == nat.shape and np.allclose(seg.affine, nat_aff)
             outs[mode] = np.asanyarray(seg.dataobj)
@@ -124,6 +126,15 @@ def test_end_to_end_with_fake_tools(tmp_path):
             assert len(txt) == 133 and txt[1].startswith("3rd Ventricle,4,")
             assert os.path.exists(os.path.join(out, "FinalPDF", "t1a_result.pdf"))
             assert os.path.exists(os.path.join(out, "t1a", "tiles", "2_2_2.npy"))
+        # changed post-processing settings must not silently reuse the old result
+        with pytest.raises(RuntimeError, match="despeckle"):
+            main(["run", t1, str(tmp_path / "out_direct"), "--extra-dir", str(extra), "--device", "cpu",
+                  "--pieces", "2_2_2", "--despeckle", "5", "--no-pdf"])
+        out = str(tmp_path / "out_despeckle")
+        assert main(["run", t1, out, "--extra-dir", str(extra), "--device", "cpu", "--pieces", "2_2_2",
+                     "--despeckle", "5", "--no-pdf"]) == 0
+        assert os.path.exists(os.path.join(out, "t1a", "despeckle_report.json"))
+        assert os.path.exists(os.path.join(out, "t1a", "target_processed_seg_despeckled.nii.gz"))
         # same network output, same (identity) transform: the two routes must agree closely
         assert (outs["legacy"] > 0).any()
         assert (outs["legacy"] == outs["direct"]).mean() > 0.97

@@ -11,8 +11,9 @@ spatially localized atlas network tiles*, NeuroImage 2019. slantpy replaces the
 original's compiled Matlab and Python 2 / PyTorch 0.2 code with Python 3; it is
 an independent port, not affiliated with the original authors. It uses the
 original trained networks and reproduces the original pipeline's result in MNI space almost voxel for voxel,
-in a fraction of the time and memory, and with a simpler, more accurate way
-back to the original image.
+in a fraction of the time and memory, with a simpler way back to the original
+image, and with an option to remove stray label islands that the original
+leaves in.
 
 Documentation: <https://rbakker.github.io/slantpy/> ·
 [design notes](docs/design-notes.md) · [credits](NOTICE.md)
@@ -90,7 +91,8 @@ Useful options:
 |---|---|
 | `--device cpu` / `cuda:1` | Default: the GPU with the most free memory if it has enough, otherwise the CPU. |
 | `--threads N` | CPU threads for PyTorch. |
-| `--interp linear` / `nearest` / `gaussian` | Label interpolation to native space (default `linear`). |
+| `--interp gaussian` / `linear` / `nearest` | Label interpolation to native space. The default, `gaussian`, smooths each label first, as the original's last step does, and removes specks of a few voxels. |
+| `--despeckle 5` | Also remove label islands more than 5 mm from their region; off by default, see [Stray label islands](#stray-label-islands). |
 | `--skip-n4` | Skip the N4 bias-field correction, for images already corrected upstream. ANTs is then not needed. |
 | `--postproc legacy --forward literal` | Behave like the original pipeline (see below). |
 | `--tools-docker-image IMAGE` | Run `reg_aladin` and N4 inside the SLANT docker image instead of on the host. |
@@ -110,15 +112,48 @@ By default slantpy changes two things:
 * **Back to native space** (`--postproc direct`). The original registers the
   MNI-space image back to the T1 a second time, then runs an ANTs registration
   between two label images to convert that transform, then resamples. slantpy
-  inverts the affine it already has and resamples once.
+  inverts the affine it already has and resamples once, smoothing each label
+  with a 1 mm Gaussian as ANTs `MultiLabel` does in the original.
 
 `--postproc legacy --forward literal` reproduces the original chain command by
 command, for comparison.
 
-**Results from the two are not interchangeable.** On a test scan the default
-output and the docker output differed in 7 % of brain voxels (regional volumes
-by 1.9 % on average, total brain volume by 0.2 %). Do not mix them within one
-study.
+**Results from the two are not interchangeable.** On a test scan, direct
+post-processing with `--interp linear` and the docker output differed in 7 % of
+brain voxels (regional volumes by 1.9 % on average, total brain volume by
+0.2 %). The `gaussian` default should be closer to docker, but that has not
+been measured yet. Do not mix them within one study.
+
+## Stray label islands
+
+The networks sometimes predict a region in the wrong place, most often in the
+corners of the volume where only one or a few of the 27 tiles vote. The result
+is small islands of a label far from the region itself. They are in the
+original pipeline's network output too; its final ANTs `MultiLabel` step
+smooths most of them away, and slantpy's default `--interp gaussian` does the
+same.
+
+`--despeckle 5` goes further than the original: before going back to native
+space it removes islands more than 5 mm from their region's largest piece and
+smaller than 10 % of it, and gives their voxels the label around them.
+Ventricles and white matter are left alone. Every removal is listed in
+`<subject>/despeckle_report.json`. Use it when the regions feed into something
+sensitive to stray voxels, such as tractography seeds or exclusion masks.
+
+Three subjects, all regions except ventricles and white matter; a far speck is
+a piece more than 5 mm from the region's largest piece
+(`scripts/speckle_check.py`):
+
+| result | regions with a far speck | furthest speck |
+|---|---|---|
+| network output, MNI space | 59 % | 181 mm |
+| docker image | 11 % | 82 mm |
+| slantpy, `--interp linear` | 47 % | 149 mm |
+| slantpy default (`gaussian`) | 10 % | 74 mm |
+| slantpy `--despeckle 5` | 4 % | 19 mm |
+
+The pieces left after despeckling lie within 19 mm of their region and are
+most likely the region itself, split where it is thin.
 
 ## Validation
 
@@ -131,15 +166,20 @@ One T1, docker image against slantpy with the same binaries:
 | 27 tiles | 5 voxels in 10 million differ |
 | fused labels, MNI space | 2 voxels of 5.9 million differ |
 | native space, `--postproc legacy` | 97.2 % of brain voxels, mean Dice 0.973 |
-| native space, default | 93.1 % of brain voxels, mean Dice 0.936 |
+| native space, direct, `--interp linear` | 93.1 % of brain voxels, mean Dice 0.936 |
 
-To judge which native-space result is better, each was pushed back to MNI space
-with the exact forward affine and compared with the network's labels there:
+Pushing each native-space result back to MNI space with the exact forward
+affine and comparing it with the network's labels there shows how faithfully
+the network output was carried over:
 
 | native-space result | in-brain agreement | worst region (Dice) |
 |---|---|---|
 | docker image | 0.903 | 0.817 |
-| slantpy default | 0.950 | 0.914 |
+| slantpy, direct, `--interp linear` | 0.950 | 0.914 |
+
+Faithful is not the same as better: the network output contains stray label
+islands, which smoothing removes and this test counts as lost. An earlier
+version of this page read the higher score as higher accuracy; that was wrong.
 
 ### Run time and memory
 
@@ -156,6 +196,7 @@ The same scan with both pipelines restricted to the same 8 CPU cores:
 
 With a GPU the default configuration took 2.7 min in total. Memory is the peak of
 the main process; the short-lived registration and N4 processes are not included.
+These runs used `--interp linear`; `gaussian` adds about a second.
 
 This is a single scan, not a validation study. Run it on your own data:
 
